@@ -1,0 +1,188 @@
+asyncapi: 3.0.0
+id: urn:copur:den:llm-gateway
+info:
+  title: DEN LLM Gateway Events
+  version: 0.1.0
+  description: >-
+    Transactional outbox CloudEvents 1.0 contract for self-hosted local OSS LLM
+    inference and EV editorial summarization inside the DEN bounded context (DEN-64).
+defaultContentType: application/json
+channels:
+  llmInferenceCompleted:
+    address: den.llm.inference.completed.v1
+    messages:
+      LlmInferenceCompletedEvent:
+        $ref: "#/components/messages/LlmInferenceCompletedEvent"
+  llmInferenceBlocked:
+    address: den.llm.inference.blocked.v1
+    messages:
+      LlmInferenceBlockedEvent:
+        $ref: "#/components/messages/LlmInferenceBlockedEvent"
+operations:
+  publishInferenceCompleted:
+    action: send
+    channel:
+      $ref: "#/channels/llmInferenceCompleted"
+    messages:
+      - $ref: "#/channels/llmInferenceCompleted/messages/LlmInferenceCompletedEvent"
+  publishInferenceBlocked:
+    action: send
+    channel:
+      $ref: "#/channels/llmInferenceBlocked"
+    messages:
+      - $ref: "#/channels/llmInferenceBlocked/messages/LlmInferenceBlockedEvent"
+components:
+  schemas:
+    CloudEventHeaders:
+      type: object
+      additionalProperties: false
+      required:
+        - ce_id
+        - ce_type
+        - ce_specversion
+        - ce_source
+        - ce_time
+        - traceparent
+        - tenant_id
+        - caller_subject
+      properties:
+        ce_id:
+          type: string
+          minLength: 1
+        ce_type:
+          type: string
+          enum:
+            - den.llm.inference.completed.v1
+            - den.llm.inference.blocked.v1
+        ce_specversion:
+          type: string
+          const: "1.0"
+        ce_source:
+          type: string
+          const: /den-llm-gateway/oss-runtime
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+          pattern: "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+        tenant_id:
+          type: string
+          minLength: 1
+        caller_subject:
+          type: string
+          minLength: 1
+        X-Agent-Mandate-ID:
+          type: string
+          minLength: 1
+    LlmInferenceCompletedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - requestId
+        - operation
+        - backend
+        - model
+        - modelRevision
+        - locale
+        - promptSha256
+        - responseSha256
+        - promptTokens
+        - completionTokens
+        - ttftMs
+        - totalLatencyMs
+        - localOnly
+        - completedAt
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+        operation:
+          type: string
+          enum: [chat_completions, editorial_summarize]
+        backend:
+          type: string
+          enum: [ollama, llamacpp]
+        model:
+          type: string
+          minLength: 1
+        modelRevision:
+          type: string
+          pattern: "^[0-9a-f]{40}$"
+        locale:
+          type: string
+          enum: [tr, en]
+        promptSha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        responseSha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        promptTokens:
+          type: integer
+          minimum: 0
+        completionTokens:
+          type: integer
+          minimum: 0
+        ttftMs:
+          type: integer
+          minimum: 0
+        totalLatencyMs:
+          type: integer
+          minimum: 0
+        localOnly:
+          type: boolean
+          const: true
+        completedAt:
+          type: string
+          format: date-time
+    LlmInferenceBlockedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - requestId
+        - operation
+        - requestedProvider
+        - requestedModel
+        - reasonCode
+        - detail
+        - blockedAt
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+        operation:
+          type: string
+          enum: [chat_completions, editorial_summarize]
+        requestedProvider:
+          type: string
+          minLength: 1
+        requestedModel:
+          type: string
+          minLength: 1
+        reasonCode:
+          type: string
+          enum: [PAID_LLM_PROVIDER_BLOCKED, POLICY_VIOLATION]
+        detail:
+          type: string
+          minLength: 1
+        blockedAt:
+          type: string
+          format: date-time
+  messages:
+    LlmInferenceCompletedEvent:
+      name: LlmInferenceCompletedEvent
+      title: Local OSS LLM Inference Completed
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventHeaders"
+      payload:
+        $ref: "#/components/schemas/LlmInferenceCompletedPayload"
+    LlmInferenceBlockedEvent:
+      name: LlmInferenceBlockedEvent
+      title: Paid Provider or Policy Blocked Inference Attempt
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/CloudEventHeaders"
+      payload:
+        $ref: "#/components/schemas/LlmInferenceBlockedPayload"

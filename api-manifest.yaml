@@ -1,0 +1,39 @@
+apiVersion: asp.copur.dev/v1
+kind: ApiManifest
+metadata:
+  name: den-llm-gateway
+  boundedContext: DEN
+  domainCode: t65u
+  card: DEN-64
+  decisionRecord: DEC-5
+  ownerRole: den-owner
+  registeredExternally: false
+spec:
+  lifecycle: alpha
+  localOnly: true
+  paidLlmBlockPolicy: DEN-63
+  models:
+    - id: qwen2.5:7b-instruct-q4_K_M
+      hfRepo: Qwen/Qwen2.5-7B-Instruct
+      license: Apache-2.0
+      revision: a09a35458c702b33eeacc393d103063234e8bc28
+      role: primary-editorial
+    - id: qwen2.5:1.5b-instruct-q4_K_M
+      hfRepo: Qwen/Qwen2.5-1.5B-Instruct
+      license: Apache-2.0
+      revision: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306
+      role: low-latency-cpu-fallback
+  contracts:
+    openapi: contracts/openapi.yaml
+    asyncapi: contracts/asyncapi.yaml
+  events:
+    publishes:
+      - topic: den.llm.inference.completed.v1
+        spec: contracts/asyncapi.yaml#/channels/llmInferenceCompleted
+      - topic: den.llm.inference.blocked.v1
+        spec: contracts/asyncapi.yaml#/channels/llmInferenceBlocked
+  security:
+    authScheme: bearerAuth
+    idempotencyHeader: Idempotency-Key
+    traceHeader: traceparent
+    tenantHeader: X-Tenant-Id
