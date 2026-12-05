@@ -1,0 +1,615 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: DEN Self-Hosted OSS LLM Inference & Editorial Gateway API
+  version: 0.1.0
+  description: >-
+    OpenAI-compatible self-hosted inference and EV news editorial gateway inside the
+    DEN bounded context (DEN-64, DEC-5). Enforces fail-closed scoped Bearer JWT auth,
+    DEN-63 paid-provider hard blocking, 24h Idempotency-Key replay, and CloudEvents outbox.
+servers:
+  - url: http://127.0.0.1:8091
+    description: Local self-hosted FastAPI gateway
+security:
+  - bearerAuth: []
+paths:
+  /:
+    get:
+      summary: Operator status and live readiness/telemetry UI
+      security: []
+      responses:
+        "200":
+          description: Operator HTML console
+          content:
+            text/html:
+              schema:
+                type: string
+  /health:
+    get:
+      summary: Service liveness and local-only guardrail summary
+      security: []
+      responses:
+        "200":
+          description: Service liveness response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /ready:
+    get:
+      summary: Readiness check verifying SQLite store and local Ollama/llama.cpp adapter
+      security: []
+      responses:
+        "200":
+          description: Gateway and local inference backend are ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
+          description: Local inference backend unreachable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/models:
+    get:
+      summary: List pinned local OSS models (OpenAI-compatible list)
+      parameters:
+        - $ref: "#/components/parameters/TenantIdHeader"
+      responses:
+        "200":
+          description: OpenAI-compatible list of pinned local models
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelListResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /v1/chat/completions:
+    post:
+      summary: OpenAI-compatible local OSS chat completion with paid-provider hard block
+      parameters:
+        - $ref: "#/components/parameters/TenantIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - $ref: "#/components/parameters/TraceparentHeader"
+        - $ref: "#/components/parameters/MandateIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatCompletionRequest"
+      responses:
+        "200":
+          description: Completion response (fresh or idempotently replayed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatCompletionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+  /api/v1/editorial/summarize:
+    post:
+      summary: Typed EN/TR EV editorial summarization with citation preservation
+      parameters:
+        - $ref: "#/components/parameters/TenantIdHeader"
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - $ref: "#/components/parameters/TraceparentHeader"
+        - $ref: "#/components/parameters/MandateIdHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EditorialSummarizeRequest"
+      responses:
+        "201":
+          description: Editorial summary generated and outbox event persisted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EditorialSummarizeResponse"
+        "200":
+          description: Idempotent replay of an identical summarization request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EditorialSummarizeResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+  /api/v1/outbox/events:
+    get:
+      summary: Retrieve tenant-scoped CloudEvents 1.0 outbox entries
+      parameters:
+        - $ref: "#/components/parameters/TenantIdHeader"
+      responses:
+        "200":
+          description: Tenant-scoped CloudEvents list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OutboxEventsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    TenantIdHeader:
+      name: X-Tenant-Id
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: "^[a-zA-Z0-9._:-]{8,128}$"
+    TraceparentHeader:
+      name: traceparent
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$"
+    MandateIdHeader:
+      name: X-Agent-Mandate-ID
+      in: header
+      required: false
+      schema:
+        type: string
+        maxLength: 128
+  responses:
+    BadRequest:
+      description: Missing or invalid header or request payload
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing, unsigned, expired, or invalid Bearer JWT
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Insufficient scopes, tenant mismatch, or PAID_LLM_PROVIDER_BLOCKED (DEN-63)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: Idempotency-Key reused with mismatched payload
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unprocessable:
+      description: Prompt or response violated safety/secret redaction policy
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    BadGateway:
+      description: Local OSS backend failure
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status, service, backend, defaultModel, modelRevision, localOnly, paidProvidersBlocked]
+      properties:
+        status:
+          type: string
+        service:
+          type: string
+        backend:
+          type: string
+        defaultModel:
+          type: string
+        modelRevision:
+          type: string
+        localOnly:
+          type: boolean
+        paidProvidersBlocked:
+          type: boolean
+    ReadyResponse:
+      type: object
+      additionalProperties: false
+      required: [ready, backend, storeReady, modelReady]
+      properties:
+        ready:
+          type: boolean
+        backend:
+          type: string
+        storeReady:
+          type: boolean
+        modelReady:
+          type: boolean
+    ModelEntry:
+      type: object
+      additionalProperties: false
+      required: [id, object, ownedBy, hfRepo, revision, license, quantization, contextWindow, localOnly]
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          const: model
+        ownedBy:
+          type: string
+        hfRepo:
+          type: string
+        revision:
+          type: string
+          pattern: "^[0-9a-f]{40}$"
+        license:
+          type: string
+        quantization:
+          type: string
+        contextWindow:
+          type: integer
+          minimum: 1024
+        localOnly:
+          type: boolean
+          const: true
+    ModelListResponse:
+      type: object
+      additionalProperties: false
+      required: [object, data]
+      properties:
+        object:
+          type: string
+          const: list
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelEntry"
+    ChatMessage:
+      type: object
+      additionalProperties: false
+      required: [role, content]
+      properties:
+        role:
+          type: string
+          enum: [system, user, assistant]
+        content:
+          type: string
+          minLength: 1
+          maxLength: 20000
+    ChatCompletionRequest:
+      type: object
+      additionalProperties: false
+      required: [model, messages]
+      properties:
+        model:
+          type: string
+          minLength: 1
+          maxLength: 200
+        provider:
+          type: string
+          default: ollama
+        endpointUrl:
+          type: ["string", "null"]
+        messages:
+          type: array
+          minItems: 1
+          maxItems: 48
+          items:
+            $ref: "#/components/schemas/ChatMessage"
+        temperature:
+          type: number
+          minimum: 0.0
+          maximum: 2.0
+          default: 0.2
+        max_tokens:
+          type: integer
+          minimum: 1
+          maximum: 2048
+          default: 512
+        locale:
+          type: string
+          enum: [tr, en]
+          default: en
+    ChatChoice:
+      type: object
+      additionalProperties: false
+      required: [index, message, finish_reason]
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        message:
+          $ref: "#/components/schemas/ChatMessage"
+        finish_reason:
+          type: string
+    UsageTelemetry:
+      type: object
+      additionalProperties: false
+      required: [prompt_tokens, completion_tokens, total_tokens, ttft_ms, total_latency_ms]
+      properties:
+        prompt_tokens:
+          type: integer
+          minimum: 0
+        completion_tokens:
+          type: integer
+          minimum: 0
+        total_tokens:
+          type: integer
+          minimum: 0
+        ttft_ms:
+          type: integer
+          minimum: 0
+        total_latency_ms:
+          type: integer
+          minimum: 0
+    ChatCompletionResponse:
+      type: object
+      additionalProperties: false
+      required: [id, object, created, model, modelRevision, backend, localOnly, choices, usage]
+      properties:
+        id:
+          type: string
+        object:
+          type: string
+          const: chat.completion
+        created:
+          type: integer
+        model:
+          type: string
+        modelRevision:
+          type: string
+        backend:
+          type: string
+        localOnly:
+          type: boolean
+        choices:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChatChoice"
+        usage:
+          $ref: "#/components/schemas/UsageTelemetry"
+    EditorialCitation:
+      type: object
+      additionalProperties: false
+      required: [id, title, url]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        url:
+          type: string
+          pattern: "^https://.+$"
+    EditorialSummarizeRequest:
+      type: object
+      additionalProperties: false
+      required: [articleTitle, sourceText, citations]
+      properties:
+        articleTitle:
+          type: string
+          minLength: 3
+          maxLength: 300
+        sourceText:
+          type: string
+          minLength: 20
+          maxLength: 28000
+        locale:
+          type: string
+          enum: [tr, en]
+          default: tr
+        model:
+          type: string
+          default: qwen2.5:7b-instruct-q4_K_M
+        provider:
+          type: string
+          default: ollama
+        endpointUrl:
+          type: ["string", "null"]
+        maxBulletPoints:
+          type: integer
+          minimum: 1
+          maximum: 7
+          default: 3
+        citations:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/EditorialCitation"
+    EditorialSummarizeResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - requestId
+        - tenantId
+        - locale
+        - model
+        - modelRevision
+        - backend
+        - headline
+        - summary
+        - bulletPoints
+        - citations
+        - usage
+        - localOnly
+      properties:
+        requestId:
+          type: string
+        tenantId:
+          type: string
+        locale:
+          type: string
+          enum: [tr, en]
+        model:
+          type: string
+        modelRevision:
+          type: string
+        backend:
+          type: string
+        headline:
+          type: string
+        summary:
+          type: string
+        bulletPoints:
+          type: array
+          items:
+            type: string
+        citations:
+          type: array
+          items:
+            $ref: "#/components/schemas/EditorialCitation"
+        usage:
+          $ref: "#/components/schemas/UsageTelemetry"
+        localOnly:
+          type: boolean
+    OutboxEventHeaders:
+      type: object
+      additionalProperties: false
+      required: [ce_id, ce_type, ce_specversion, ce_source, ce_time, traceparent, tenant_id, caller_subject]
+      properties:
+        ce_id:
+          type: string
+        ce_type:
+          type: string
+        ce_specversion:
+          type: string
+          const: "1.0"
+        ce_source:
+          type: string
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+        tenant_id:
+          type: string
+        caller_subject:
+          type: string
+        X-Agent-Mandate-ID:
+          type: string
+    OutboxEventRecord:
+      type: object
+      additionalProperties: false
+      required: [id, topic, headers, payload, createdAt]
+      properties:
+        id:
+          type: string
+        topic:
+          type: string
+        headers:
+          $ref: "#/components/schemas/OutboxEventHeaders"
+        payload:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [requestId, operation, backend, model, modelRevision, locale, promptSha256, responseSha256, promptTokens, completionTokens, ttftMs, totalLatencyMs, localOnly, completedAt]
+              properties:
+                requestId:
+                  type: string
+                operation:
+                  type: string
+                backend:
+                  type: string
+                model:
+                  type: string
+                modelRevision:
+                  type: string
+                locale:
+                  type: string
+                promptSha256:
+                  type: string
+                responseSha256:
+                  type: string
+                promptTokens:
+                  type: integer
+                completionTokens:
+                  type: integer
+                ttftMs:
+                  type: integer
+                totalLatencyMs:
+                  type: integer
+                localOnly:
+                  type: boolean
+                completedAt:
+                  type: string
+            - type: object
+              additionalProperties: false
+              required: [requestId, operation, requestedProvider, requestedModel, reasonCode, detail, blockedAt]
+              properties:
+                requestId:
+                  type: string
+                operation:
+                  type: string
+                requestedProvider:
+                  type: string
+                requestedModel:
+                  type: string
+                reasonCode:
+                  type: string
+                detail:
+                  type: string
+                blockedAt:
+                  type: string
+        createdAt:
+          type: string
+          format: date-time
+    OutboxEventsResponse:
+      type: object
+      additionalProperties: false
+      required: [tenantId, events]
+      properties:
+        tenantId:
+          type: string
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/OutboxEventRecord"
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, detail]
+      properties:
+        code:
+          type: string
+        detail:
+          type: string
