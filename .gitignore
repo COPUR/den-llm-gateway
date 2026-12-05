@@ -1,0 +1,33 @@
+# Model weights & local runtime DBs (NEVER commit GGUF/safetensors weights)
+*.gguf
+*.safetensors
+*.pth
+*.pt
+*.bin
+*.onnx
+models/
+.cache/
+.runtime/
+
+# Python / uv / test artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+dist/
+build/
+
+# Secrets & OS
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Cross-stack build artifact hygiene
+*.class
+**/bin/main/
+node_modules/
